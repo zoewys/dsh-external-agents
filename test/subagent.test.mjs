@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { childPersonaSections, delegationInstructions } from '../src/host/subagent.ts'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Context } from '@deepseek-ai/cordis'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { dshTools } from '../src/driver/map-updates.ts'
 
 const prefix = 'Review only for correctness.'
@@ -68,13 +69,17 @@ test('role rendering follows DSH interpolation, literal text and retirement sema
   assert.deepEqual(output,['Review correctness.','Keep {{literal}}.'])
 })
 
-test('DSH 0.2.3 accepts external tool calls and results in a real Session', () => {
-  const session = Session.create('external-compat-test')
+test('DSH accepts external tool calls and results in a real Session', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(MemorySessionDataService)
+  const session = await createDetachedSession(ctx, { id: 'external-compat-test' })
   const tools = dshTools({session},{turn:1,step:1},{provider:'external-acp-codex',model:'test'})
   tools.receive({toolCallId:'read-1',kind:'read',title:'Read a file',status:'in_progress'})
   assert.equal(tools.pending,true)
   tools.receive({toolCallId:'read-1',status:'completed',content:[{type:'content',content:{type:'text',text:'File contents.'}}]})
   assert.equal(tools.pending,false)
-  assert.deepEqual(session.ownEvents().map(event=>event.type),['assistant/message','tool/call','tool/result'])
-  assert.equal(session.ownEvents().at(-1).data.message.content[0].text,'File contents.')
+  const events = await session.readEvents()
+  assert.deepEqual(events.map(event=>event.type),['assistant/message','tool/call','tool/result'])
+  assert.equal(events.at(-1).data.message.content[0].text,'File contents.')
 })
